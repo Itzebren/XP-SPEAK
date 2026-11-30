@@ -23,19 +23,31 @@ import kotlin.math.roundToInt
  * de otra, y la relación señal/ruido del audio.
  */
 object AnalisisFonemas {
-    /** Por debajo de esto, el sonido está mal dicho aunque Azure no proponga otro. */
-    const val UMBRAL_FONEMA = 60
+    /**
+     * Por debajo de esto, el sonido está mal dicho aunque Azure no proponga otro. Eran 60, pero
+     * con voces nativas Azure deja en 50–59 sonidos bien dichos (la primera consonante, una /t/
+     * final): 11 de 30 oraciones nativas salían con alguna palabra en rojo y Eco Vocal las
+     * contaba como falladas (medido el 23-nov-2026).
+     */
+    const val UMBRAL_FONEMA = 50
     /** Ventaja que debe sacar el sonido oído sobre el esperado para contar como sustitución. */
     const val MARGEN_SUSTITUCION = 10
     /**
+     * Con esta precisión o más, Azure oyó bien el sonido y sus candidatos no se toman como
+     * sustitución: en /p/ y /b/ suele proponer /v/ o /f/ aunque le dé 100 al esperado, y
+     * «Apple» dicho por una voz nativa quedaba en rojo («/p/ sonó como /v/»).
+     */
+    const val PRECISION_SEGURA = 70
+    /**
      * Sustituciones típicas de quien habla español: «tink» por think, «dis» por this, «beri» por
-     * very. Azure le da 100 al sonido esperado porque sabe qué palabra era, pero deja el sonido
+     * very, la r de «party» como en español. Azure le da 100 al sonido esperado porque sabe qué palabra era, pero deja el sonido
      * español como segundo candidato con puntaje alto. Medido el 23-nov-2026 con 120 evaluaciones
      * (3 voces nativas y 3 mexicanas): en las nativas ese candidato nunca pasó de 5; en las
      * mexicanas llegó a 70–100. No se incluye /θ/→/s/ (les pasa a las nativas) ni /ɪ/→/i/ y
      * /z/→/s/ (marcarían casi todas las palabras de un A1/A2).
      */
-    private val SUSTITUCIONES_TIPICAS = mapOf("θ" to listOf("t", "d"), "ð" to listOf("d"), "v" to listOf("b"))
+    private val SUSTITUCIONES_TIPICAS =
+        mapOf("θ" to listOf("t", "d"), "ð" to listOf("d"), "v" to listOf("b"), "ɹ" to listOf("ɾ", "d"))
     /** Puntaje del sonido español a partir del cual cuenta como sustitución típica. */
     const val UMBRAL_SUSTITUCION_TIPICA = 70
     /** Puntaje máximo de una palabra con un sonido mal dicho: por debajo del regular (60), en rojo. */
@@ -151,7 +163,8 @@ object AnalisisFonemas {
         val candidatos = evaluacion(fonema).getAsJsonArray("NBestPhonemes")?.map { it.asJsonObject }.orEmpty()
         val oido = candidatos.maxByOrNull { it.numero("Score") } ?: return null
         val puntajeEsperado = candidatos.firstOrNull { it.texto("Phoneme") == esperado }?.numero("Score") ?: 0
-        oido.texto("Phoneme")?.takeIf { it != esperado && oido.numero("Score") - puntajeEsperado >= MARGEN_SUSTITUCION }?.let { return it }
+        val dudoso = evaluacion(fonema).numero("AccuracyScore") < PRECISION_SEGURA
+        oido.texto("Phoneme")?.takeIf { dudoso && it != esperado && oido.numero("Score") - puntajeEsperado >= MARGEN_SUSTITUCION }?.let { return it }
         val tipicos = SUSTITUCIONES_TIPICAS[esperado] ?: return null
         return candidatos.filter { it.texto("Phoneme") in tipicos && it.numero("Score") >= UMBRAL_SUSTITUCION_TIPICA }
             .maxByOrNull { it.numero("Score") }?.texto("Phoneme")

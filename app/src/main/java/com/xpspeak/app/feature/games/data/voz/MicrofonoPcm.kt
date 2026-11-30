@@ -9,6 +9,11 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** De dónde sale el PCM de 16 kHz mono; devuelve las muestras leídas o un negativo si se acabó. */
+fun interface FuentePcm {
+    fun leer(muestras: ShortArray): Int
+}
+
 /**
  * Lee el micrófono como PCM de 16 kHz / 16 bits / mono (el formato que pide Azure), le aplica
  * [GananciaAutomatica] (la fuente VOICE_RECOGNITION no trae AGC y en tablets la voz llegaba casi
@@ -17,19 +22,30 @@ import java.util.concurrent.atomic.AtomicBoolean
  * entiende que la frase terminó y califica lo que ya recibió. Nada se guarda (RN-04).
  */
 internal class MicrofonoPcm(
-    private val flujo: PushAudioInputStream,
+    /** A dónde va el audio: directo al reconocedor (chat)… */
+    private val flujo: PushAudioInputStream?,
     private val sesion: SesionEscucha,
+    /** Pruebas del emulador: audio grabado en vez del micrófono (ver EcoVocalAudioTest). */
+    private val fuente: FuentePcm? = null,
     /**
      * Chat en vivo: la IA acaba de hablar por la bocina y el micrófono se abre enseguida. Si el
      * teléfono trae cancelador de eco se activa, para no «oír» la cola de su propia respuesta.
      */
-    private val cancelarEco: Boolean = false
+    private val cancelarEco: Boolean = false,
+    /** …o a la memoria del intento, de donde lo toma el reconocedor cuando esté listo (frases leídas). */
+    private val memoria: MemoriaVoz? = null
 ) {
     private var grabadora: AudioRecord? = null
     private var canceladorEco: AcousticEchoCanceler? = null
     @Volatile private var abierto = false
     private val cerrado = AtomicBoolean(false)
     private val ganancia = GananciaAutomatica()
+
+    @Volatile private var ultimaVozNs = System.nanoTime()
+
+    /** Milisegundos desde el último bloque con voz (o desde que se creó, si aún no hay voz). */
+    val msSinVoz: Long
+        get() = (System.nanoTime() - ultimaVozNs) / 1_000_000
 
     /** La voz llegó muy bajita aun antes de amplificarla: se sugiere acercarse al micrófono. */
     val vozBaja: Boolean
@@ -40,6 +56,10 @@ internal class MicrofonoPcm(
      * el teléfono no lo da en este formato (el respaldo del teléfono usa su propio micrófono).
      */
     fun abrir() {
+        if (fuente != null) {
+            abierto = true
+            return
+        }
         val minimo = AudioRecord.getMinBufferSize(FRECUENCIA_HZ, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val tamano = maxOf(minimo, BYTES_POR_SEGUNDO / 5) // ≥ 200 ms de margen
         val nueva = try {
@@ -64,19 +84,23 @@ internal class MicrofonoPcm(
 
     /** Bucle de lectura: corre en un hilo de E/S hasta que se cierre el micrófono. */
     fun transmitir() {
-        val lector = grabadora ?: return
+        val lector = grabadora
+        if (lector == null && fuente == null) return
         val muestras = ShortArray(FRECUENCIA_HZ / 20) // 50 ms: las barras se mueven con la voz
         val bytes = ByteArray(muestras.size * 2)
         while (abierto) {
-            val leidas = lector.read(muestras, 0, muestras.size)
+            val leidas = lector?.read(muestras, 0, muestras.size) ?: fuente!!.leer(muestras)
             if (leidas < 0) break // el micrófono se soltó
             if (leidas == 0) continue
             ganancia.procesar(muestras, leidas)
+            if (ganancia.ultimoFueVoz) ultimaVozNs = System.nanoTime()
             sesion.nivel(NivelAudio.deMuestras(muestras, leidas))
             ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(muestras, 0, leidas)
             if (!abierto) break
             // Si el stream ya se cerró (botón «Listo»), escribir falla: solo se deja de leer.
-            if (runCatching { flujo.write(if (leidas == muestras.size) bytes else bytes.copyOf(leidas * 2)) }.isFailure) break
+            if (memoria != null) {
+                if (!memoria.agregar(bytes.copyOf(leidas * 2))) break
+            } else if (runCatching { flujo?.write(if (leidas == muestras.size) bytes else bytes.copyOf(leidas * 2)) }.isFailure) break
         }
     }
 
@@ -91,7 +115,8 @@ internal class MicrofonoPcm(
         grabadora = null
         canceladorEco?.let { runCatching { it.release() } }
         canceladorEco = null
-        runCatching { flujo.close() }
+        memoria?.cerrar()
+        runCatching { flujo?.close() }
     }
 
     companion object {

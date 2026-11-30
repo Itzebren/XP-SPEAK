@@ -59,6 +59,28 @@ class AnalisisFonemasTest {
         assertTrue(Pronunciacion.esAcierto(resultado))
     }
 
+    // Valores reales (23-nov-2026): «Apple» y «big» dichos por una voz nativa.
+    @Test
+    fun `un sonido que Azure califico alto no se marca aunque proponga otro candidato`() {
+        val resultado = evaluacion(json(
+            palabra("apple", 98, "None", fonema("æ", 100, "æ" to 100), fonema("p", 100, "v" to 96, "p" to 60), fonema("ə", 100, "ə" to 100), fonema("l", 97, "l" to 100)),
+            palabra("big", 97, "None", fonema("b", 91, "v" to 90, "f" to 85), fonema("ɪ", 100, "ɪ" to 100), fonema("g", 100, "g" to 100))
+        ))
+
+        assertTrue(resultado.palabras.all { it.error == null && it.sonidos.isEmpty() })
+        assertTrue(Pronunciacion.esAcierto(resultado))
+    }
+
+    @Test
+    fun `un sonido entre 50 y 59 sin otro candidato ya no pone la palabra en rojo`() {
+        val resultado = evaluacion(json(palabra("worked", 92, "None",
+            fonema("w", 100, "w" to 100), fonema("ɝ", 100, "ɝ" to 100), fonema("k", 100, "k" to 100), fonema("t", 53, "t" to 100)
+        )))
+
+        assertNull(resultado.palabras[0].error)
+        assertEquals(92, resultado.palabras[0].puntaje)
+    }
+
     // Valores reales de Azure (23-nov-2026): «tri» por three, «dei» por they, «beri» por very.
     @Test
     fun `tink, dis y beri se marcan aunque Azure le de 100 al sonido esperado`() {

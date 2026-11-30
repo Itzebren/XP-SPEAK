@@ -36,6 +36,10 @@ class GananciaAutomatica {
     var rmsMaximoOriginal = 0.0
         private set
 
+    /** El último bloque procesado fue voz (y no silencio o ruido de fondo). */
+    var ultimoFueVoz = false
+        private set
+
     /** Procesa [leidas] muestras de [muestras] en su lugar. */
     fun procesar(muestras: ShortArray, leidas: Int) {
         if (leidas <= 0) return
@@ -58,6 +62,7 @@ class GananciaAutomatica {
 
         val anterior = ganancia
         val esVoz = rms > ruido * VOZ_SOBRE_RUIDO && rms > RMS_MINIMO_VOZ
+        ultimoFueVoz = esVoz
         if (esVoz) {
             rmsVozOriginal = maxOf(rmsVozOriginal, rms)
             val deseada = (OBJETIVO_RMS / rms).coerceIn(1.0, GANANCIA_MAXIMA)

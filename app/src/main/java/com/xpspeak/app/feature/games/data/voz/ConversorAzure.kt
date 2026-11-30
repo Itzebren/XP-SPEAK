@@ -28,6 +28,9 @@ object ConversorAzure {
      */
     fun convertir(resultado: SpeechRecognitionResult, referencia: String?): EvaluacionVoz {
         val json = resultado.properties.getProperty(PropertyId.SpeechServiceResponse_JsonResult).orEmpty()
+        // Azure a veces «reconoce» un ruido como texto vacío o un punto: no se dijo nada, y no
+        // debe contar como un intento con 0 puntos.
+        if (resultado.text.orEmpty().none { it.isLetterOrDigit() }) return noLegible(referencia)
         if (json.contains("NBest") && !AnalisisFonemas.calificado(json)) {
             // Azure entendió pero no calificó: se compara lo oído con la frase en vez de dar 0.
             Log.w(TAG, "Azure no devolvió evaluación de pronunciación")

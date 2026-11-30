@@ -20,6 +20,11 @@ class SpeechRepository @Inject constructor(
     private var cache: SpeechCredenciales? = null
     private var obtenidoEn: Long = 0L
 
+    /** Azure rechazó el token guardado: el siguiente [obtenerCredenciales] pide uno nuevo. */
+    fun invalidar() {
+        cache = null
+    }
+
     suspend fun obtenerCredenciales(): Result<SpeechCredenciales> = runCatching {
         val vigente = cache
         if (vigente != null && System.currentTimeMillis() - obtenidoEn < 8 * 60 * 1000) {

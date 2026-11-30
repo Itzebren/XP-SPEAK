@@ -48,9 +48,15 @@ class EvaluadorVoz @Inject constructor(
         val sesion = sesiones[0]
         sesion.preparando()
         try {
-            val vigente = tokenVigente() ?: return dispositivo.evaluar(referencia, sesion)
+            // Ya se sabe que no hay Azure (sin red o sin configurar): directo al teléfono.
+            if (System.currentTimeMillis() < sinAzureHasta) return dispositivo.evaluar(referencia, sesion)
             return try {
-                azure.evaluar(referencia, vigente, medida, sesion)
+                // El micrófono graba desde ya; el token se pide mientras tanto. Si Azure rechaza
+                // la conexión se reintenta una vez con un token nuevo, sobre el mismo audio.
+                azure.evaluar(referencia, { intento ->
+                    if (intento > 0) speechRepository.invalidar()
+                    tokenVigente()
+                }, medida, sesion)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
